@@ -12,6 +12,7 @@ import { BlockPublicAccess, Bucket, BucketEncryption, HttpMethods } from 'aws-cd
 import { ScheduleGroup } from 'aws-cdk-lib/aws-scheduler';
 import { Queue, QueueEncryption } from 'aws-cdk-lib/aws-sqs';
 
+import { guardDelivery } from './auth/delivery/resource';
 import { preSignUp } from './auth/pre-sign-up/resource';
 import { auth, emailCodeMessage } from './auth/resource';
 import {
@@ -51,7 +52,8 @@ import { addWebhookDispatchIndex } from './infrastructure/webhook-routing';
 import { addPublicAvailabilityProbe } from './infrastructure/production-readiness';
 import { addProviderConnectionAccess } from './infrastructure/provider-connections';
 import { addStripeBilling } from './infrastructure/stripe-billing';
-const backend = defineBackend({ auth, preSignUp });
+import { addProtectedSignIn, createAuthState, signInPolicy } from './infrastructure/protected-sign-in';
+const backend = defineBackend({ auth, preSignUp, guardDelivery });
 // Keep the original identity so this updates rather than replaces live resources.
 const stack = backend.createStack('FrogBotApp');
 const nativePushApplications = resolveNativePushApplicationArns(
@@ -84,10 +86,14 @@ cfnUserPool.emailConfiguration = authEmailProvider === 'ses'
 // attribute as a new custom attribute on later updates.
 cfnUserPool.schema = undefined;
 cfnUserPool.addPropertyOverride('Policies.SignInPolicy.AllowedFirstAuthFactors', [
-  'PASSWORD',
-  'EMAIL_OTP',
+  'PASSWORD', 'EMAIL_OTP', ...(signInPolicy.passkeysEnabled ? ['WEB_AUTHN'] : []),
 ]);
-cfnUserPoolClient.explicitAuthFlows = ['ALLOW_REFRESH_TOKEN_AUTH', 'ALLOW_USER_AUTH'];
+if (signInPolicy.passkeysEnabled) {
+  cfnUserPool.webAuthnRelyingPartyId = 'heytim.ai';
+  cfnUserPool.webAuthnUserVerification = 'required';
+}
+cfnUserPoolClient.explicitAuthFlows = signInPolicy.mode === 'enforced'
+  ? ['ALLOW_REFRESH_TOKEN_AUTH'] : ['ALLOW_REFRESH_TOKEN_AUTH', 'ALLOW_USER_AUTH'];
 // Native/web clients use Cognito APIs, not the generated example.com hosted UI.
 cfnUserPoolClient.allowedOAuthFlows = undefined;
 cfnUserPoolClient.allowedOAuthFlowsUserPoolClient = false;
@@ -122,13 +128,9 @@ backend.preSignUp.resources.lambda.addToRolePolicy(
     // Referencing the pool construct here would create a cycle because the
     // pool already depends on this trigger. Runtime input limits lookups to
     // the invoking pool in this account and region.
-    resources: [
-      backend.auth.stack.formatArn({
-        service: 'cognito-idp',
-        resource: 'userpool',
-        resourceName: '*',
-      }),
-    ],
+    resources: [backend.auth.stack.formatArn({
+      service: 'cognito-idp', resource: 'userpool', resourceName: '*',
+    })],
   }),
 );
 
@@ -530,12 +532,12 @@ workerFunction.addToRolePolicy(
 addMemoryAccess({
   stack, apiFunction, workerFunction, memoryId, memoryKmsKeyArn,
 });
+const authState = createAuthState(backend.auth.stack);
+backend.guardDelivery.addEnvironment('AUTH_TABLE_NAME', authState.tableName);
+authState.grant(backend.guardDelivery.resources.lambda, 'dynamodb:UpdateItem');
+const protectedAuth = addProtectedSignIn(stack, backend.auth.resources.userPool.userPoolId, authState);
 const httpApi = addHttpApi({
-  stack,
-  apiFunction,
-  publicApiFunction,
-  plaidWebhookFunction,
-  apiAccessLogGroup,
+  stack, protectedAuth, apiFunction, publicApiFunction, plaidWebhookFunction, apiAccessLogGroup,
   allowedOrigins: ALLOWED_WEB_ORIGINS,
   userPoolId: backend.auth.resources.userPool.userPoolId,
   userPoolClientId: backend.auth.resources.userPoolClient.userPoolClientId,
@@ -574,14 +576,8 @@ const autofix = addProductionAutofix({
 });
 
 const { alarmTopic, monthlyBudgetName } = addObservability({
-  stack,
-  apiFunction,
-  publicApiFunction,
-  workerFunction,
-  workerLogGroup,
-  apiAccessLogGroup,
-  jobs,
-  deadLetterQueue,
+  stack, apiFunction, publicApiFunction, workerFunction,
+  workerLogGroup, apiAccessLogGroup, jobs, deadLetterQueue,
   logsKey,
   availabilityProbe,
   monthlyBudgetUsd,
@@ -592,6 +588,9 @@ backend.addOutput({
   custom: {
     environment: deploymentEnvironment,
     apiUrl: httpApi.apiEndpoint,
+    protectedSignIn: true, passkeysEnabled: signInPolicy.passkeysEnabled,
+    protectedClientId: protectedAuth.clientId,
+    enforceProtectedSignIn: signInPolicy.mode === 'enforced',
     billingAvailable: stripeAvailable,
     stripeWebhookUrl: `${httpApi.apiEndpoint}/public/webhooks/stripe`,
     shareBaseUrl: `${PUBLIC_WEB_BASE_URL}/invite`,

@@ -1396,7 +1396,12 @@ struct AccountView: View {
         Link("Terms of Use", destination: URL(string: "https://heytim.ai/terms")!)
       }
 
+      if auth.passkeysEnabled {
+        PasskeySettingsSection(auth: auth)
+          .disabled(deletingAccount)
+      }
       accountSection
+        .disabled(auth.isBusy)
 
       Section("About") {
         LabeledContent("Version", value: versionLabel)
@@ -1811,5 +1816,53 @@ struct AccountView: View {
   private func shareExpiration(_ timestamp: Int) -> String {
     Date(timeIntervalSince1970: TimeInterval(timestamp)).formatted(
       .dateTime.month(.abbreviated).day().year())
+  }
+}
+
+private struct PasskeySettingsSection: View {
+  let auth: AuthSession
+  @State private var registering = false
+  @State private var registered = false
+  @State private var failure: String?
+
+  var body: some View {
+    Section {
+      if registered {
+        Label("Passkey added", systemImage: "checkmark.circle")
+      } else {
+        Button {
+          registering = true
+          failure = nil
+          Task {
+            defer { registering = false }
+            do {
+              try await auth.registerPasskey()
+              registered = true
+            } catch is CancellationError {
+              return
+            } catch {
+              failure = error.localizedDescription
+            }
+          }
+        } label: {
+          if registering {
+            Label { Text("Adding Passkey…") } icon: { ProgressView() }
+          } else {
+            Label("Add Passkey", systemImage: "person.badge.key")
+          }
+        }
+        .accessibilityIdentifier("settings.add-passkey")
+        .disabled(registering || auth.isBusy)
+      }
+      if let failure {
+        Text(failure)
+          .froggyFont(.footnote)
+          .foregroundStyle(FrogTheme.danger)
+      }
+    } header: {
+      Text("Sign In")
+    } footer: {
+      Text("Use your device's screen lock to sign in with a passkey. Email codes will still work.")
+    }
   }
 }

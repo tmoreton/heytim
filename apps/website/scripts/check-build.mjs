@@ -43,6 +43,11 @@ const associationSource = await readFile(new URL('.well-known/apple-app-site-ass
 const association = JSON.parse(associationSource);
 assert.equal(await readFile(new URL('apple-app-site-association', output), 'utf8'), associationSource);
 assert(association.applinks.details[0].appIDs.includes('GVXC5FQ2RP.com.heytim.app'));
+const project = await readFile(new URL('../../iOS/HeyTimApple.xcodeproj/project.pbxproj', import.meta.url), 'utf8');
+const bundleID = project.match(/PRODUCT_BUNDLE_IDENTIFIER = ([^;]+);/)?.[1];
+assert.ok(bundleID, 'Missing Apple app bundle ID');
+const team = association.applinks.details[0].appIDs[0].split('.')[0];
+assert.deepEqual(association.webcredentials.apps, [`${team}.${bundleID}`]);
 assert(association.applinks.details[0].components.some((component) => component['/'] === '/billing*'));
 assert(association.applinks.details[0].components.some((component) => component['/'] === '/plaid-oauth*'));
 const assets = await readdir(new URL('assets/', output));

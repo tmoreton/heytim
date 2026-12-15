@@ -1,7 +1,5 @@
 import Foundation
 import Observation
-import OSLog
-import Security
 
 public enum AuthPhase: Equatable, Sendable {
   case checking, signedOut
@@ -25,6 +23,7 @@ struct TokenSet: Codable, Sendable {
   var accessToken: String
   var refreshToken: String
   var expiresAt: Date
+  var protectedSignIn: Bool? = nil
 }
 
 protocol AuthTokenStore {
@@ -55,10 +54,14 @@ private struct CognitoResponse: Decodable {
   }
   var authenticationResult: Result? = nil
   var challengeName: String? = nil
+  var challengeParameters: [String: String]? = nil
+  var credentialCreationOptions: PasskeyCreationOptions? = nil
   var session: String? = nil
   enum CodingKeys: String, CodingKey {
     case authenticationResult = "AuthenticationResult"
     case challengeName = "ChallengeName"
+    case challengeParameters = "ChallengeParameters"
+    case credentialCreationOptions = "CredentialCreationOptions"
     case session = "Session"
   }
 }
@@ -161,7 +164,27 @@ public final class AuthSession {
     phase = .signedOut
   }
 
-  public func begin(email rawEmail: String, invitation: PendingInvitation?) async {
+  private var protectedSignIn: Bool { configuration.custom.protectedSignIn == true }
+  public var passkeysEnabled: Bool { protectedSignIn && configuration.custom.passkeysEnabled == true }
+
+  public func registerPasskey() async throws {
+    let generation = sessionGeneration
+    guard passkeysEnabled, phase == .signedIn, !isBusy else { throw APIError.invalidResponse }
+    isBusy = true
+    defer { isBusy = false }
+    _ = try await idToken(forSession: generation)
+    guard let access = tokens?.accessToken else { throw APIError.sessionExpired }
+    let response = try await invoke("StartWebAuthnRegistration", payload: ["AccessToken": access], viaGateway: false)
+    guard let options = response.credentialCreationOptions else { throw APIError.invalidResponse }
+    let credential = try await PasskeyAuthorization.register(options: options)
+    guard generation == sessionGeneration else { throw APIError.sessionExpired }
+    _ = try await invoke("CompleteWebAuthnRegistration", payload: [
+      "AccessToken": access, "Credential": credential,
+    ], viaGateway: false)
+  }
+
+  public func begin(email rawEmail: String, invitation: PendingInvitation?, passkey: Bool = false) async {
+    guard !isBusy, !passkey || passkeysEnabled else { return }
     let value = rawEmail.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     guard value.range(of: #"^[^\s@]+@[^\s@]+\.[^\s@]+$"#, options: .regularExpression) != nil else {
       errorMessage = "Enter a valid email address."
@@ -171,6 +194,23 @@ public final class AuthSession {
     errorMessage = nil
     defer { isBusy = false }
     do {
+      if passkey {
+        let request = try await invoke("InitiateAuth", payload: [
+          "AuthFlow": "USER_AUTH",
+          "AuthParameters": ["USERNAME": value, "PREFERRED_CHALLENGE": "WEB_AUTHN"],
+        ])
+        guard request.challengeName == "WEB_AUTHN", let session = request.session,
+          let options = request.challengeParameters?["CREDENTIAL_REQUEST_OPTIONS"]
+        else { throw APIError.configuration("Passkey unavailable. Try signing in with email.") }
+        let credential = try await PasskeyAuthorization.assertCredential(optionsJSON: options)
+        let response = try await invoke("RespondToAuthChallenge", payload: [
+          "ChallengeName": "WEB_AUTHN", "Session": session,
+          "ChallengeResponses": ["USERNAME": value, "CREDENTIAL": credential],
+        ])
+        try store(response.authenticationResult, preservingRefreshToken: nil)
+        phase = .signedIn
+        return
+      }
       if let invitation {
         do {
           let response = try await invoke(
@@ -181,13 +221,14 @@ public final class AuthSession {
               "UserAttributes": [["Name": "email", "Value": value]],
               "ClientMetadata": ["inviteKind": invitation.kind, "inviteToken": invitation.token],
             ])
+          if protectedSignIn { try acceptChallenge(response, for: value); return }
           email = value
           pending = PendingCode(
             email: value, purpose: .signUp, session: nil, signUpSession: response.session)
           phase = .codeSent(email: value, purpose: .signUp)
           lastCodeSentAt = Date()
           return
-        } catch let error as CognitoError where error.name == "UsernameExistsException" {
+        } catch let error as CognitoError where !protectedSignIn && error.name == "UsernameExistsException" {
           // Existing invitees sign in normally.
         } catch let error as CognitoError where error.name == "UserLambdaValidationException" {
           throw CognitoError(
@@ -196,10 +237,12 @@ public final class AuthSession {
         }
       }
       try await beginSignIn(value)
+    } catch is CancellationError {
+      return
     } catch let error as CognitoError where error.name == "UserNotFoundException" {
       errorMessage =
         "Hey Tim is invite-only right now. Open a link shared by a member to create your account."
-    } catch let error as CognitoError where error.name == "UserNotConfirmedException" {
+    } catch let error as CognitoError where !protectedSignIn && error.name == "UserNotConfirmedException" {
       do {
         _ = try await invoke(
           "ResendConfirmationCode",
@@ -213,7 +256,7 @@ public final class AuthSession {
   }
 
   public func confirm(code: String) async {
-    guard let pending else { return }
+    guard let pending, !isBusy else { return }
     let normalized = code.filter(\.isNumber)
     let required = pending.purpose == .signIn ? 8 : 6
     guard normalized.count == required else {
@@ -241,8 +284,14 @@ public final class AuthSession {
         if let signUpSession = pending.signUpSession {
           confirmationPayload["Session"] = signUpSession
         }
-        let confirmed = try await invoke("ConfirmSignUp", payload: confirmationPayload)
         do {
+          let confirmed = try await invoke("ConfirmSignUp", payload: confirmationPayload)
+          if protectedSignIn {
+            try store(confirmed.authenticationResult, preservingRefreshToken: nil)
+            self.pending = nil
+            phase = .signedIn
+            return
+          }
           var authPayload: [String: Any] = [
             "AuthFlow": "USER_AUTH", "ClientId": configuration.auth.userPoolClientId,
             "AuthParameters": ["USERNAME": pending.email],
@@ -258,6 +307,9 @@ public final class AuthSession {
               name: "AutoSignInUnavailable",
               message: "Your email is confirmed. Request a new code to sign in.")
           }
+        } catch let error as CognitoError where error.name == "CodeMismatchException"
+          || error.name == "TooManyRequestsException" {
+          throw error
         } catch {
           self.pending = nil
           phase = .signedOut
@@ -279,10 +331,11 @@ public final class AuthSession {
       if pending.purpose == .signIn {
         try await beginSignIn(pending.email)
       } else {
-        _ = try await invoke(
+        let response = try await invoke(
           "ResendConfirmationCode",
           payload: ["ClientId": configuration.auth.userPoolClientId,
                     "Username": pending.email])
+        if protectedSignIn { try acceptChallenge(response, for: pending.email); return }
         self.pending = PendingCode(
           email: pending.email, purpose: .signUp, session: nil, signUpSession: nil)
         lastCodeSentAt = Date()
@@ -300,6 +353,7 @@ public final class AuthSession {
 
   public func signOut() async {
     let refreshToken = tokens?.refreshToken
+    let useGateway = tokens?.protectedSignIn == true
     // End the local session before suspending for best-effort revocation. A
     // delayed sign-out must never resume later and clear a replacement login.
     clearStoredSession()
@@ -311,7 +365,7 @@ public final class AuthSession {
         payload: [
           "ClientId": configuration.auth.userPoolClientId,
           "Token": refreshToken,
-        ])
+        ], viaGateway: useGateway)
     }
   }
 
@@ -330,12 +384,17 @@ public final class AuthSession {
     let requestedSession = sessionGeneration
     let response: CognitoResponse
     do {
-      response = try await invoke(
-        "InitiateAuth",
-        payload: [
-          "AuthFlow": "REFRESH_TOKEN_AUTH", "ClientId": configuration.auth.userPoolClientId,
-          "AuthParameters": ["REFRESH_TOKEN": current.refreshToken],
-        ])
+      if current.protectedSignIn == true {
+        response = try await invoke("GetTokensFromRefreshToken",
+          payload: ["RefreshToken": current.refreshToken], viaGateway: true)
+      } else {
+        response = try await invoke(
+          "InitiateAuth",
+          payload: [
+            "AuthFlow": "REFRESH_TOKEN_AUTH", "ClientId": configuration.auth.userPoolClientId,
+            "AuthParameters": ["REFRESH_TOKEN": current.refreshToken],
+          ], viaGateway: false)
+      }
     } catch let error as CognitoError where Self.isTerminalSessionError(error) {
       if sessionMatches(requestedSession, refreshToken: current.refreshToken) {
         expireCurrentSession()
@@ -375,14 +434,22 @@ public final class AuthSession {
       phase = .signedIn
       return
     }
-    guard response.challengeName == "EMAIL_OTP", let session = response.session else {
+    try acceptChallenge(response, for: email)
+  }
+
+  private func acceptChallenge(_ response: CognitoResponse, for email: String) throws {
+    guard let session = response.session, !session.isEmpty,
+      response.challengeName == "EMAIL_OTP" || (protectedSignIn && response.challengeName == "SIGN_UP")
+    else {
       throw CognitoError(
         name: "ChallengeUnavailable",
         message: "Email code sign-in is not available for this account.")
     }
     self.email = email
-    pending = PendingCode(email: email, purpose: .signIn, session: session, signUpSession: nil)
-    phase = .codeSent(email: email, purpose: .signIn)
+    let purpose: CodePurpose = response.challengeName == "SIGN_UP" ? .signUp : .signIn
+    pending = PendingCode(email: email, purpose: purpose,
+      session: purpose == .signIn ? session : nil, signUpSession: purpose == .signUp ? session : nil)
+    phase = .codeSent(email: email, purpose: purpose)
     lastCodeSentAt = Date()
   }
 
@@ -396,7 +463,8 @@ public final class AuthSession {
     }
     let value = TokenSet(
       idToken: id, accessToken: access, refreshToken: refresh,
-      expiresAt: Date().addingTimeInterval(TimeInterval(result.expiresIn ?? 3600)))
+      expiresAt: Date().addingTimeInterval(TimeInterval(result.expiresIn ?? 3600)),
+      protectedSignIn: preservingRefreshToken == nil ? protectedSignIn : tokens?.protectedSignIn)
     try tokenStore.save(value)
     tokens = value
     if preservingRefreshToken == nil { sessionGeneration &+= 1 }
@@ -420,138 +488,41 @@ public final class AuthSession {
     ].contains(error.name)
   }
 
-  private func invoke(_ operation: String, payload: [String: Any]) async throws -> CognitoResponse {
-    guard
-      let url = URL(string: "https://cognito-idp.\(configuration.auth.awsRegion).amazonaws.com/")
-    else {
+  private func invoke(_ operation: String, payload: [String: Any], viaGateway: Bool? = nil)
+    async throws -> CognitoResponse
+  {
+    let useGateway = viaGateway ?? protectedSignIn
+    let endpoint = useGateway
+      ? configuration.custom.apiUrl + "/public/auth/" + operation
+      : "https://cognito-idp.\(configuration.auth.awsRegion).amazonaws.com/"
+    guard let url = URL(string: endpoint), url.scheme == "https", url.host != nil else {
       throw APIError.configuration("The sign-in region is invalid.")
     }
     var request = URLRequest(url: url, timeoutInterval: 30)
     request.httpMethod = "POST"
-    request.setValue("application/x-amz-json-1.1", forHTTPHeaderField: "Content-Type")
-    request.setValue(
-      "AWSCognitoIdentityProviderService.\(operation)", forHTTPHeaderField: "X-Amz-Target")
-    request.httpBody = try JSONSerialization.data(withJSONObject: payload)
+    var parameters = payload
+    if useGateway {
+      parameters.removeValue(forKey: "ClientId")
+      request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    } else {
+      request.setValue("application/x-amz-json-1.1", forHTTPHeaderField: "Content-Type")
+      request.setValue(
+        "AWSCognitoIdentityProviderService.\(operation)", forHTTPHeaderField: "X-Amz-Target")
+    }
+    request.httpBody = try JSONSerialization.data(withJSONObject: parameters)
     let (data, response) = try await network.data(for: request)
     guard let http = response as? HTTPURLResponse else { throw APIError.invalidResponse }
     if !(200..<300).contains(http.statusCode) {
       let body = try? JSONDecoder().decode(CognitoErrorBody.self, from: data)
       let name =
         (body?.type ?? "CognitoError").split(separator: "#").last.map(String.init) ?? "CognitoError"
+      if http.statusCode == 429 || name == "ForbiddenException" {
+        throw CognitoError(name: "TooManyRequestsException",
+          message: "Too many attempts. Wait a few minutes before trying again.")
+      }
       throw CognitoError(name: name, message: body?.message ?? "Sign in could not be completed.")
     }
     if data.isEmpty { return CognitoResponse() }
     return try JSONDecoder().decode(CognitoResponse.self, from: data)
-  }
-}
-
-private final class TokenKeychain: AuthTokenStore, @unchecked Sendable {
-  private static let logger = Logger(subsystem: "ai.heytim.app", category: "SecureSession")
-
-  private let service: String
-  private let account = "cognito-session"
-
-  init(service: String) {
-    self.service = service
-  }
-
-  func save(_ value: TokenSet) throws {
-    let data = try JSONEncoder().encode(value)
-    let values: [CFString: Any] = [
-      kSecValueData: data,
-      kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
-    ]
-    var status = SecItemUpdate(query as CFDictionary, values as CFDictionary)
-    if status == errSecItemNotFound {
-      var attributes = query
-      values.forEach { attributes[$0.key] = $0.value }
-      status = SecItemAdd(attributes as CFDictionary, nil)
-      if status == errSecDuplicateItem {
-        status = SecItemUpdate(query as CFDictionary, values as CFDictionary)
-      }
-    }
-    guard status == errSecSuccess else {
-      #if targetEnvironment(simulator)
-        if status == errSecMissingEntitlement {
-          // A bundle installed directly with simctl has no runtime keychain access group.
-          // Keep simulator logins usable without weakening storage on Apple hardware.
-          UserDefaults.standard.set(data, forKey: simulatorFallbackKey)
-          return
-        }
-      #endif
-      Self.logFailure(operation: "save", status: status)
-      throw APIError.configuration(
-        status == errSecMissingEntitlement
-          ? "Secure storage is unavailable in this build. Reinstall Hey Tim and try again."
-          : "The secure session could not be saved. Try again.")
-    }
-    #if targetEnvironment(simulator)
-      UserDefaults.standard.removeObject(forKey: simulatorFallbackKey)
-    #endif
-  }
-
-  func load() -> TokenSet? {
-    var result: CFTypeRef?
-    var request = query
-    request[kSecReturnData] = true
-    request[kSecMatchLimit] = kSecMatchLimitOne
-    let status = SecItemCopyMatching(request as CFDictionary, &result)
-    if status == errSecSuccess, let data = result as? Data {
-      return try? JSONDecoder().decode(TokenSet.self, from: data)
-    }
-    #if targetEnvironment(simulator)
-      if let data = UserDefaults.standard.data(forKey: simulatorFallbackKey),
-        let value = try? JSONDecoder().decode(TokenSet.self, from: data)
-      {
-        return value
-      }
-    #endif
-    #if targetEnvironment(simulator)
-      if status != errSecItemNotFound && status != errSecMissingEntitlement {
-        Self.logFailure(operation: "load", status: status)
-      }
-    #else
-      if status != errSecItemNotFound { Self.logFailure(operation: "load", status: status) }
-    #endif
-    return nil
-  }
-
-  func delete() {
-    let status = SecItemDelete(query as CFDictionary)
-    #if targetEnvironment(simulator)
-      UserDefaults.standard.removeObject(forKey: simulatorFallbackKey)
-    #endif
-    #if targetEnvironment(simulator)
-      if status != errSecSuccess && status != errSecItemNotFound
-        && status != errSecMissingEntitlement
-      {
-        Self.logFailure(operation: "delete", status: status)
-      }
-    #else
-      if status != errSecSuccess && status != errSecItemNotFound {
-        Self.logFailure(operation: "delete", status: status)
-      }
-    #endif
-  }
-
-  private var query: [CFString: Any] {
-    [
-      kSecClass: kSecClassGenericPassword,
-      kSecAttrService: service,
-      kSecAttrAccount: account,
-    ]
-  }
-
-  #if targetEnvironment(simulator)
-    private var simulatorFallbackKey: String {
-      "heytim.simulator-session.\(service).\(account)"
-    }
-  #endif
-
-  private static func logFailure(operation: String, status: OSStatus) {
-    let detail = SecCopyErrorMessageString(status, nil) as String? ?? "Unknown keychain error"
-    logger.error(
-      "Secure session \(operation, privacy: .public) failed with OSStatus \(status, privacy: .public): \(detail, privacy: .public)"
-    )
   }
 }

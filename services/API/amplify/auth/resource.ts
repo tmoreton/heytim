@@ -1,5 +1,6 @@
 import { defineAuth } from '@aws-amplify/backend';
 
+import { guardDelivery } from './delivery/resource';
 import { preSignUp } from './pre-sign-up/resource';
 
 export const emailCodeMessage = (code: string): string => `
@@ -14,7 +15,7 @@ export const emailCodeMessage = (code: string): string => `
 </div>`;
 
 export const auth = defineAuth({
-  triggers: { preSignUp },
+  triggers: { preSignUp, customMessage: guardDelivery },
   loginWith: {
     email: {
       otpLogin: true,

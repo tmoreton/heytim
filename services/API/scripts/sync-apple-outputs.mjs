@@ -35,6 +35,8 @@ const value = `${JSON.stringify({
   version: outputs.version,
   custom: {
     apiUrl: outputs.custom?.apiUrl,
+    ...(outputs.custom?.protectedSignIn === true ? { protectedSignIn: true } : {}),
+    ...(outputs.custom?.passkeysEnabled === true ? { passkeysEnabled: true } : {}),
     shareBaseUrl: outputs.custom?.shareBaseUrl,
     environment: outputs.custom?.environment,
   },

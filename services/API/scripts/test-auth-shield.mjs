@@ -22,6 +22,27 @@ test('deployment rejects alternate accounts, pools, clients and unexpected notif
   }
 });
 
+test('transition preserves public sign-up and enforcement requires a second client', () => {
+  const next = structuredClone(outputs);
+  next.custom.enforceProtectedSignIn = true;
+  delete next.custom.protectedClientId;
+  assert.throws(() => authShield(new App(), next), /Inconsistent/);
+  next.custom.protectedSignIn = true;
+  next.custom.protectedClientId = next.auth.user_pool_client_id;
+  assert.throws(() => authShield(new App(), next), /Inconsistent/);
+  next.custom.protectedClientId = 'gateway';
+  for (const enabled of [false, true]) {
+    next.custom.enforceProtectedSignIn = enabled;
+    const { Resources } = Template.fromStack(authShield(new App(), next)).toJSON();
+    const { Rules } = Resources.AuthWebAcl.Properties;
+    assert.equal(Rules.some(r => r.Name === 'BlockDirectSignUp'), enabled);
+    assert.equal(Resources.BeforeAssociation.Properties.ProtectedClientId, 'gateway');
+    assert.equal(Resources.AfterAssociation.Properties.Enforced, String(enabled));
+    const alarm = Object.values(Resources).find(r => r.Type === 'AWS::CloudWatch::Alarm' && r.Properties.Metrics);
+    assert.match(JSON.stringify(alarm.Properties.Metrics), /gateway/);
+  }
+});
+
 test('the standalone stack only associates the ACL after preflight and verifies it before completion', () => {
   assert.equal(entries('AWS::Cognito::UserPool').length, 0);
   assert.equal(entries('AWS::Cognito::UserPoolClient').length, 0);
@@ -66,7 +87,7 @@ api = sdk.client.return_value
 run = {}
 exec(code['check'], run)
 props = dict(Phase='Before', PoolArn='arn/userpool', ClientId='public', TopicArn='topic', KeyArn='arn/key', WebAclArn='mine')
-api.describe_user_pool_client.return_value = {'UserPoolClient': {'ExplicitAuthFlows': ['ALLOW_USER_AUTH']}}
+api.describe_user_pool_client.return_value = {'UserPoolClient': {'ExplicitAuthFlows': ['ALLOW_USER_AUTH', 'ALLOW_REFRESH_TOKEN_AUTH']}}
 topic = {'SubscriptionsConfirmed': '1', 'KmsMasterKeyId': 'key'}
 api.get_topic_attributes.return_value = {'Attributes': topic}
 api.get_web_acl_for_resource.return_value = {}
@@ -82,6 +103,20 @@ for reason in ('different firewall', 'confirmed subscription'):
 topic['SubscriptionsConfirmed'] = '1'
 api.get_web_acl_for_resource.return_value = {'WebACL': {'ARN': 'mine'}}
 run['check']({**props, 'Phase':'After'})
+def describe(UserPoolId, ClientId):
+    client = {'ExplicitAuthFlows': ['ALLOW_REFRESH_TOKEN_AUTH']}
+    if ClientId == 'gateway':
+        client['ClientSecret'] = True
+        client['ExplicitAuthFlows'].append('ALLOW_USER_AUTH')
+    return {'UserPoolClient': client}
+api.describe_user_pool_client.side_effect = describe
+run['check']({**props, 'ProtectedClientId':'gateway', 'Enforced':'true'})
+for extra in [dict(), dict(Enforced='true'), dict(ProtectedClientId='wrong', Enforced='true')]:
+    try:
+        run['check']({**props, **extra})
+        raise AssertionError('unsafe cutover')
+    except ValueError:
+        pass
 os.environ['ALARM_TOPIC_ARN'] = 'topic'
 exec(code['notify'], run)
 for name in ('SignInFailureAlarm', 'SignInBlockedAlarm'):

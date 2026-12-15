@@ -1,5 +1,4 @@
 import Foundation
-
 public struct AppConfiguration: Codable, Sendable {
   public struct Auth: Codable, Sendable {
     public var userPoolId: String
@@ -14,10 +13,11 @@ public struct AppConfiguration: Codable, Sendable {
   public struct Custom: Codable, Sendable {
     public var apiUrl: String
     public var shareBaseUrl: String
+    public var protectedSignIn: Bool?
+    public var passkeysEnabled: Bool?
   }
   public var auth: Auth
   public var custom: Custom
-
   public static func load(bundle: Bundle = .main) throws -> AppConfiguration {
     guard let url = bundle.url(forResource: "amplify_outputs", withExtension: "json") else {
       throw APIError.configuration("amplify_outputs.json is missing from the app bundle.")

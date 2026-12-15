@@ -15,6 +15,13 @@ export function authShield(app, outputs = JSON.parse(read('../amplify_outputs.js
   const { auth, custom } = outputs;
   const { user_pool_id: userPoolId, user_pool_client_id: clientId } = auth;
   const { alarmTopicArn, logsKeyArn } = custom;
+  const gateway = custom.protectedClientId;
+  const enforced = custom.enforceProtectedSignIn === true;
+  if ((gateway !== undefined && (typeof gateway !== 'string' || !/^[\w+]{1,128}$/.test(gateway) || gateway === clientId)) ||
+      (custom.enforceProtectedSignIn !== undefined && typeof custom.enforceProtectedSignIn !== 'boolean') ||
+      (Boolean(gateway) !== (custom.protectedSignIn === true)) || (enforced && !gateway)) {
+    throw new Error('Inconsistent HeyTim protected sign-in configuration.');
+  }
   if (custom.environment !== 'production' || auth.aws_region !== region ||
       userPoolId !== 'us-east-1_biJejrNQF' || clientId !== '5jvibhljen2qphi7t2kkqribdm' ||
       !alarmTopicArn.startsWith(`arn:aws:sns:${region}:${account}:amplify-d17sj7dvhx07c-main-`) ||
@@ -41,7 +48,8 @@ export function authShield(app, outputs = JSON.parse(read('../amplify_outputs.js
     conditions: { StringEquals: { 'kms:ViaService': `sns.${region}.amazonaws.com` } },
   }));
   const { acl, association, failureAlarm, blockedAlarm } = addAuthProtection({
-    stack, userPoolArn, userPoolId, clientIds: [clientId],
+    stack, userPoolArn, userPoolId, clientIds: gateway ? [clientId, gateway] : [clientId],
+    disableDirectAuth: enforced,
     alarmAction: new LambdaAction(notify, { useUniquePermissionId: true }),
   });
 
@@ -63,6 +71,7 @@ export function authShield(app, outputs = JSON.parse(read('../amplify_outputs.js
       ServiceToken: check.functionArn, ServiceTimeout: 180,
       Phase: phase, Revision: process.env.GITHUB_SHA ?? 'local',
       PoolArn: userPoolArn, ClientId: clientId, WebAclArn: acl.attrArn,
+      ProtectedClientId: gateway ?? '', Enforced: String(enforced),
       TopicArn: alarmTopicArn, KeyArn: logsKeyArn,
     },
   });
