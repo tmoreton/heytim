@@ -7,11 +7,28 @@ import cfnresponse
 
 def check(settings):
     pool = settings["PoolArn"]
-    client = boto3.client("cognito-idp").describe_user_pool_client(
-        UserPoolId=pool.split("/")[-1], ClientId=settings["ClientId"]
-    )["UserPoolClient"]
-    if client.get("ClientSecret") or "ALLOW_USER_AUTH" not in client.get("ExplicitAuthFlows", []):
+    cognito = boto3.client("cognito-idp")
+
+    def describe(client_id):
+        return cognito.describe_user_pool_client(
+            UserPoolId=pool.split("/")[-1], ClientId=client_id
+        )["UserPoolClient"]
+
+    client = describe(settings["ClientId"])
+    flows = set(client.get("ExplicitAuthFlows", []))
+    enforced = settings.get("Enforced") == "true"
+    gateway_id = settings.get("ProtectedClientId")
+    if client.get("ClientSecret") or "ALLOW_REFRESH_TOKEN_AUTH" not in flows:
+        raise ValueError("Expected a refreshable public client")
+    if enforced:
+        if not gateway_id or flows != {"ALLOW_REFRESH_TOKEN_AUTH"}:
+            raise ValueError("Expected a protected client and refresh-only public client")
+    elif "ALLOW_USER_AUTH" not in flows:
         raise ValueError("Expected the live public client with interactive sign-in enabled")
+    if gateway_id:
+        gateway = describe(gateway_id)
+        if not gateway.get("ClientSecret") or "ALLOW_USER_AUTH" not in gateway.get("ExplicitAuthFlows", []):
+            raise ValueError("Expected a confidential interactive sign-in client")
 
     topic = boto3.client("sns").get_topic_attributes(TopicArn=settings["TopicArn"])["Attributes"]
     if int(topic["SubscriptionsConfirmed"]) < 1:

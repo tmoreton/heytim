@@ -21,6 +21,7 @@ type HttpApiProps = {
   allowedOrigins: string[];
   userPoolId: string;
   userPoolClientId: string;
+  protectedAuth: { clientId: string; gateway: LambdaFunction };
 };
 
 const contractMethods: Record<string, HttpMethod> = {
@@ -39,7 +40,7 @@ export function addHttpApi({
   apiAccessLogGroup,
   allowedOrigins,
   userPoolId,
-  userPoolClientId,
+  userPoolClientId, protectedAuth,
 }: HttpApiProps): HttpApi {
   const httpApi = new HttpApi(stack, 'HttpApi', {
     corsPreflight: {
@@ -58,8 +59,14 @@ export function addHttpApi({
   const authorizer = new HttpJwtAuthorizer(
     'CognitoAuthorizer',
     `https://cognito-idp.${stack.region}.amazonaws.com/${userPoolId}`,
-    { jwtAudience: [userPoolClientId] },
+    { jwtAudience: [userPoolClientId, protectedAuth.clientId] },
   );
+  // The sign-in gateway has its own strict operation allowlist and no app data permissions.
+  httpApi.addRoutes({
+    path: '/public/auth/{operation}',
+    methods: [HttpMethod.POST],
+    integration: new HttpLambdaIntegration('SignInIntegration', protectedAuth.gateway),
+  });
   const integration = new HttpLambdaIntegration('ApiIntegration', apiFunction, {
     scopePermissionToRoute: false,
   });

@@ -1786,6 +1786,28 @@ private final class InMemoryAuthTokenStore: AuthTokenStore {
     XCTAssertEqual(operations, ["InitiateAuth", "RespondToAuthChallenge", "GetTokensFromRefreshToken", "RevokeToken"])
   }
 
+  func testExistingSessionRefreshesOnOriginalClientAfterUpgrade() async throws {
+    var config = configuration
+    config.custom.protectedSignIn = true
+    let storage = InMemoryAuthTokenStore()
+    try storage.save(TokenSet(idToken: "old", accessToken: "original", refreshToken: "prior", expiresAt: .distantPast))
+    MockURLProtocol.handler = { request in
+      XCTAssertEqual(request.url?.host, "cognito-idp.us-east-1.amazonaws.com")
+      let body = try Self.jsonBody(request)
+      XCTAssertEqual(body["ClientId"] as? String, "client")
+      XCTAssertEqual(body["AuthFlow"] as? String, "REFRESH_TOKEN_AUTH")
+      XCTAssertEqual((body["AuthParameters"] as? [String: String])?["REFRESH_TOKEN"], "prior")
+      return Self.response(for: request, body:
+        #"{"AuthenticationResult":{"AccessToken":"new","IdToken":"renewed","ExpiresIn":3600}}"#)
+    }
+    let auth = AuthSession(configuration: config, network: mockSession, tokenStore: storage)
+    await auth.restore()
+    XCTAssertEqual(auth.phase, .signedIn)
+    XCTAssertEqual(storage.load()?.idToken, "renewed")
+    XCTAssertEqual(storage.load()?.refreshToken, "prior")
+    XCTAssertNil(storage.load()?.protectedSignIn)
+  }
+
   func testProtectedSignUpConfirmationDoesNotRequestAnExtraCode() async throws {
     var config = configuration
     config.custom.protectedSignIn = true
