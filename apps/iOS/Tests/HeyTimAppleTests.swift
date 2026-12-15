@@ -1744,6 +1744,90 @@ private final class InMemoryAuthTokenStore: AuthTokenStore {
     XCTAssertTrue(AuthSession.keychainServiceForCurrentProcess.hasPrefix("ai.heytim.app.auth.tests."))
   }
 
+  func testProtectedSignInUsesOpaqueSessionAndPreservesRefreshClient() async throws {
+    var config = configuration
+    config.custom.protectedSignIn = true
+    var operations: [String] = []
+    MockURLProtocol.handler = { request in
+      let url = try XCTUnwrap(request.url)
+      XCTAssertEqual(url.host, "api.example.com")
+      XCTAssertTrue(url.path.hasPrefix("/public/auth/"))
+      XCTAssertNil(request.value(forHTTPHeaderField: "X-Amz-Target"))
+      let body = try Self.jsonBody(request)
+      XCTAssertNil(body["ClientId"])
+      operations.append(url.lastPathComponent)
+      switch url.lastPathComponent {
+      case "InitiateAuth":
+        return Self.response(for: request, body: #"{"ChallengeName":"EMAIL_OTP","Session":"handle"}"#)
+      case "RespondToAuthChallenge":
+        XCTAssertEqual(body["Session"] as? String, "handle")
+        return Self.response(for: request, body:
+          #"{"AuthenticationResult":{"AccessToken":"access","IdToken":"id","RefreshToken":"refresh","ExpiresIn":20}}"#)
+      case "GetTokensFromRefreshToken":
+        XCTAssertEqual(body["RefreshToken"] as? String, "refresh")
+        return Self.response(for: request, body:
+          #"{"AuthenticationResult":{"AccessToken":"new","IdToken":"new-id","ExpiresIn":3600}}"#)
+      case "RevokeToken":
+        XCTAssertEqual(body["Token"] as? String, "refresh")
+        return Self.response(for: request, body: "{}")
+      default: throw APIError.invalidResponse
+      }
+    }
+    let storage = InMemoryAuthTokenStore()
+    let auth = AuthSession(configuration: config, network: mockSession, tokenStore: storage)
+    XCTAssertFalse(auth.passkeysEnabled)
+    await auth.begin(email: "friend@example.com", invitation: nil)
+    await auth.confirm(code: "01234567")
+    XCTAssertEqual(auth.phase, .signedIn)
+    let newToken = try await auth.idToken()
+    XCTAssertEqual(newToken, "new-id")
+    XCTAssertEqual(storage.load()?.protectedSignIn, true)
+    await auth.signOut()
+    XCTAssertEqual(operations, ["InitiateAuth", "RespondToAuthChallenge", "GetTokensFromRefreshToken", "RevokeToken"])
+  }
+
+  func testProtectedSignUpConfirmationDoesNotRequestAnExtraCode() async throws {
+    var config = configuration
+    config.custom.protectedSignIn = true
+    var operations: [String] = []
+    MockURLProtocol.handler = { request in
+      let op = try XCTUnwrap(request.url?.lastPathComponent)
+      operations.append(op)
+      if op == "SignUp" {
+        return Self.response(for: request, body: #"{"ChallengeName":"SIGN_UP","Session":"handle"}"#)
+      }
+      let body = try Self.jsonBody(request)
+      XCTAssertEqual(body["Session"] as? String, "handle")
+      return Self.response(for: request, body:
+        #"{"AuthenticationResult":{"AccessToken":"access","IdToken":"id","RefreshToken":"refresh","ExpiresIn":900}}"#)
+    }
+    let auth = AuthSession(configuration: config, network: mockSession, tokenStore: InMemoryAuthTokenStore())
+    await auth.begin(email: "new@example.com", invitation: .init(kind: "bot", token: "invite"))
+    await auth.confirm(code: "123456")
+    XCTAssertEqual(auth.phase, .signedIn)
+    XCTAssertEqual(operations, ["SignUp", "ConfirmSignUp"])
+  }
+
+  func testRateLimitedPasskeyAttemptDoesNotFallBackToEmail() async throws {
+    var config = configuration
+    config.custom.protectedSignIn = true
+    config.custom.passkeysEnabled = true
+    var calls = 0
+    MockURLProtocol.handler = { request in
+      calls += 1
+      let body = try Self.jsonBody(request)
+      let parameters = try XCTUnwrap(body["AuthParameters"] as? [String: String])
+      XCTAssertEqual(parameters["PREFERRED_CHALLENGE"], "WEB_AUTHN")
+      return Self.response(for: request, status: 429, body: "{}")
+    }
+    let auth = AuthSession(configuration: config, network: mockSession, tokenStore: InMemoryAuthTokenStore())
+    await auth.restore()
+    await auth.begin(email: "friend@example.com", invitation: nil, passkey: true)
+    XCTAssertEqual(calls, 1)
+    XCTAssertEqual(auth.phase, .signedOut)
+    XCTAssertTrue(auth.errorMessage?.contains("Too many") == true)
+  }
+
   func testEmailOTPUsesCognitoChallengeResponseField() async throws {
     var requests: [[String: Any]] = []
     MockURLProtocol.handler = { request in

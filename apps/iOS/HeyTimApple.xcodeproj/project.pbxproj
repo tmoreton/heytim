@@ -70,6 +70,8 @@
 		C013792B11FAD9023BDD978A /* InlineMessageElements.swift in Sources */ = {isa = PBXBuildFile; fileRef = B986119D3EF854A7EE0C93AF /* InlineMessageElements.swift */; };
 		C917D9CC2E6BC93426146A0E /* ButtonStyles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D820A9745C17521C7B692C3 /* ButtonStyles.swift */; };
 		CCAA9C1A8285933ED090CB89 /* AuthSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 038DBC42DCBAFBA91D372C57 /* AuthSession.swift */; };
+		74BED639692F1CACCBBD1847 /* TokenKeychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00DAB6A25C95369DF4BE930B /* TokenKeychain.swift */; };
+		FA3CC04E4A9B4423813D4706 /* PasskeyAuthorization.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02AE5F3629F94DE09A940275 /* PasskeyAuthorization.swift */; };
 		CCB6D325D924FAFBFEF219E6 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BB11FEE386662CB04D844257 /* Assets.xcassets */; };
 		D011A050A80942153F4372B3 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; platformFilters = (macos, ); productRef = 185883973AE2034522881915 /* Sparkle */; };
 		D763187AD535BAF4A337771C /* GoogleConnectionDisclosure.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DBB05921EB14CE2E31C5840 /* GoogleConnectionDisclosure.swift */; };
@@ -78,6 +80,7 @@
 		E69207E2406F8EEA92BC939C /* AccountUsageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B01BE927A98061F81B1CE83B /* AccountUsageView.swift */; };
 		E99EBE31E5B3E8EA2A4F29FC /* AppModel+Fork.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74976CE60E262EF7C55F0D53 /* AppModel+Fork.swift */; };
 		ECC11DF48F582C8D28F50835 /* MCPSetupTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0991C4C043871802A2FCA484 /* MCPSetupTests.swift */; };
+		3FC4D6CA6D2D4267831C2D05 /* PasskeyAuthorizationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4DAAB889E5854F5BA737C898 /* PasskeyAuthorizationTests.swift */; };
 		F2EE0DD7027FDB2A2404782D /* AppModel+AISharingConsent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 606D6A903CD45FECAD08B264 /* AppModel+AISharingConsent.swift */; };
 		FAF305F8CAA1F42B3139E002 /* AppModel+Browser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1EDB26F340DE2D2647256A45 /* AppModel+Browser.swift */; };
 		FC05BE9C6A197A348F35814C /* MCPServerSetupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E443BA41D875F8088486F0E2 /* MCPServerSetupView.swift */; };
@@ -104,9 +107,12 @@
 /* Begin PBXFileReference section */
 		C6A9D1F2035C4D0FA7BD5101 /* MacApplicationProcess.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MacApplicationProcess.swift; path = Sources/HeyTimPlatform/MacApplicationProcess.swift; sourceTree = "<group>"; };
 		038DBC42DCBAFBA91D372C57 /* AuthSession.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AuthSession.swift; path = Sources/HeyTimPlatform/AuthSession.swift; sourceTree = "<group>"; };
+		00DAB6A25C95369DF4BE930B /* TokenKeychain.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = TokenKeychain.swift; path = Sources/HeyTimPlatform/TokenKeychain.swift; sourceTree = "<group>"; };
+		02AE5F3629F94DE09A940275 /* PasskeyAuthorization.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PasskeyAuthorization.swift; path = Sources/HeyTimPlatform/PasskeyAuthorization.swift; sourceTree = "<group>"; };
 		04C0549E150C94ABA48CB50C /* WebhooksView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = WebhooksView.swift; path = Sources/HeyTimUI/WebhooksView.swift; sourceTree = "<group>"; };
 		05BD37BB8A409905606AC08C /* ChatUsageSummary.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ChatUsageSummary.swift; path = Sources/HeyTimCore/ChatUsageSummary.swift; sourceTree = "<group>"; };
 		0991C4C043871802A2FCA484 /* MCPSetupTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MCPSetupTests.swift; path = Tests/MCPSetupTests.swift; sourceTree = "<group>"; };
+		4DAAB889E5854F5BA737C898 /* PasskeyAuthorizationTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PasskeyAuthorizationTests.swift; path = Tests/PasskeyAuthorizationTests.swift; sourceTree = "<group>"; };
 		09AF27F6083DC124317E2D20 /* APIRoutes.generated.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = APIRoutes.generated.swift; path = Sources/HeyTimCore/APIRoutes.generated.swift; sourceTree = "<group>"; };
 		134B468ABD62B2343733F066 /* InlineFlowDisplay.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = InlineFlowDisplay.swift; path = Sources/HeyTimUI/InlineFlowDisplay.swift; sourceTree = "<group>"; };
 		1492AA07AEB1F4BE6135C579 /* SupportingFeatureSheets.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SupportingFeatureSheets.swift; path = Sources/HeyTimUI/SupportingFeatureSheets.swift; sourceTree = "<group>"; };
@@ -254,6 +260,8 @@
 				173F52180B03634C1EBB3BB6 /* AppleDeviceToolCoordinator.swift */,
 				A26544B4FC1631D8DF604348 /* AppleHealthCoordinator.swift */,
 				038DBC42DCBAFBA91D372C57 /* AuthSession.swift */,
+				00DAB6A25C95369DF4BE930B /* TokenKeychain.swift */,
+				02AE5F3629F94DE09A940275 /* PasskeyAuthorization.swift */,
 				5310BCE638EFA4FCB16DC715 /* DesktopAXCapture.swift */,
 				615956E4B101703773EFB1B3 /* DesktopControlCoordinator.swift */,
 				9E64C2030091F4D72BAB17DD /* DesktopUpdateController.swift */,
@@ -304,6 +312,7 @@
 				8651A7E350CFB6DAA037C2F0 /* AppleDeviceToolTests.swift */,
 				79B4D370FF0381C7A4F9A9EA /* HeyTimAppleTests.swift */,
 				0991C4C043871802A2FCA484 /* MCPSetupTests.swift */,
+				4DAAB889E5854F5BA737C898 /* PasskeyAuthorizationTests.swift */,
 				F8CE78F1737BB2B3D0DB281D /* MacTerminalTests.swift */,
 				C27140C7FADC64A23E90639F /* WebhookTests.swift */,
 				D2ED0CBEBF731384C15C4EFD /* HeyTimAppleUITests.swift */,
@@ -548,6 +557,8 @@
 				86DC2ABB753B828CD65D6D10 /* AppleDeviceToolCoordinator.swift in Sources */,
 				7E38C4906612D397A97CCE90 /* AppleHealthCoordinator.swift in Sources */,
 				CCAA9C1A8285933ED090CB89 /* AuthSession.swift in Sources */,
+				74BED639692F1CACCBBD1847 /* TokenKeychain.swift in Sources */,
+				FA3CC04E4A9B4423813D4706 /* PasskeyAuthorization.swift in Sources */,
 				836BC6222EA64903E09A0F79 /* DesktopAXCapture.swift in Sources */,
 				05BD95F8F50C045003931460 /* DesktopControlCoordinator.swift in Sources */,
 				BCE01BB2FB614B775550B51E /* DesktopUpdateController.swift in Sources */,
@@ -595,6 +606,7 @@
 				24EB8592E6F34198994E92AE /* AppleDeviceToolTests.swift in Sources */,
 				394F7964D46E211C97C23D25 /* HeyTimAppleTests.swift in Sources */,
 				ECC11DF48F582C8D28F50835 /* MCPSetupTests.swift in Sources */,
+				3FC4D6CA6D2D4267831C2D05 /* PasskeyAuthorizationTests.swift in Sources */,
 				B54E8F2239D549E034192E34 /* MacTerminalTests.swift in Sources */,
 				2BC80E5413F576AE99F28379 /* WebhookTests.swift in Sources */,
 			);

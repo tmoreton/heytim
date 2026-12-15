@@ -43,6 +43,7 @@ const associationSource = await readFile(new URL('.well-known/apple-app-site-ass
 const association = JSON.parse(associationSource);
 assert.equal(await readFile(new URL('apple-app-site-association', output), 'utf8'), associationSource);
 assert(association.applinks.details[0].appIDs.includes('GVXC5FQ2RP.com.heytim.app'));
+assert.deepEqual(association.webcredentials.apps, ['GVXC5FQ2RP.ai.heytim.app']);
 assert(association.applinks.details[0].components.some((component) => component['/'] === '/billing*'));
 assert(association.applinks.details[0].components.some((component) => component['/'] === '/plaid-oauth*'));
 const assets = await readdir(new URL('assets/', output));

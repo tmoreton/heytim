@@ -115,10 +115,25 @@ public struct AuthView: View {
           focusedField = .email
         }
         .buttonStyle(.plain)
+        .disabled(auth.isBusy)
         .froggyFont(size: 14, weight: .semibold, relativeTo: .callout)
         .foregroundStyle(brandText)
         .frame(maxWidth: .infinity, minHeight: 44)
         .padding(.top, 5)
+      }
+
+      if auth.passkeysEnabled, !isCodeSent {
+        Button {
+          Task { await auth.begin(email: email, invitation: nil, passkey: true) }
+        } label: {
+          Label("Sign in with a passkey", systemImage: "person.badge.key")
+            .frame(maxWidth: .infinity, minHeight: 44)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(brandText)
+        .disabled(auth.isBusy)
+        .accessibilityIdentifier("auth.passkey")
+        .padding(.top, 6)
       }
 
       if invitation == nil, !isCodeSent {
@@ -213,7 +228,7 @@ public struct AuthView: View {
     return false
   }
   private var brandText: Color { FrogTheme.accent }
-  private var primaryLabel: String { isCodeSent ? "Sign in" : "Continue" }
+  private var primaryLabel: String { isCodeSent ? "Sign in" : auth.passkeysEnabled ? "Send email code" : "Continue" }
   private var title: String {
     isCodeSent ? "Check your messages" : invitation == nil ? "Continue with email" : "Join Hey Tim"
   }
